@@ -177,4 +177,51 @@ public class SnippetsControllerTests
         Assert.IsType<NotFoundResult>(copyResult.Result);
         Assert.IsType<NotFoundResult>(deleteResult);
     }
+
+    [Fact]
+    public async Task Delete_ExistingId_RemovesSnippetAndReturnsNoContent()
+    {
+        await using var dbContext = CreateInMemoryDbContext();
+        var now = DateTimeOffset.UtcNow;
+        var entity = new Snippet
+        {
+            Title = "待刪除片段",
+            Content = "rm test",
+            Category = "CLI",
+            Tags = ["cli"],
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+        dbContext.Snippets.Add(entity);
+        await dbContext.SaveChangesAsync();
+
+        var controller = new SnippetsController(dbContext);
+
+        var deleteResult = await controller.Delete(entity.Id, CancellationToken.None);
+
+        Assert.IsType<NoContentResult>(deleteResult);
+        Assert.Equal(0, await dbContext.Snippets.CountAsync());
+    }
+
+    [Fact]
+    public void RequestDtoValidation_RejectsNullTagElements()
+    {
+        var createRequest = new CreateSnippetRequest
+        {
+            Title = "測試",
+            Content = "echo hi",
+            Category = "CLI",
+            Tags = ["valid", null]
+        };
+
+        var results = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
+        var isValid = System.ComponentModel.DataAnnotations.Validator.TryValidateObject(
+            createRequest,
+            new System.ComponentModel.DataAnnotations.ValidationContext(createRequest),
+            results,
+            validateAllProperties: true);
+
+        Assert.False(isValid);
+        Assert.Contains(results, r => r.MemberNames.Contains(nameof(CreateSnippetRequest.Tags)));
+    }
 }

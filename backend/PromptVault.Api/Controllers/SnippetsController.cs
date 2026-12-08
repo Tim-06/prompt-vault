@@ -103,7 +103,21 @@ public class SnippetsController(AppDbContext dbContext) : ControllerBase
         existing.Tags = NormalizeTags(request.Tags);
         existing.UpdatedAt = DateTimeOffset.UtcNow;
 
-        await dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // 若資料在更新期間已被其他請求刪除，回傳 404 而非 500
+            var stillExists = await dbContext.Snippets.AnyAsync(s => s.Id == id, cancellationToken);
+            if (!stillExists)
+            {
+                return NotFound();
+            }
+
+            throw;
+        }
 
         return Ok(SnippetResponse.FromEntity(existing));
     }
@@ -116,6 +130,28 @@ public class SnippetsController(AppDbContext dbContext) : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<SnippetResponse>> IncrementCopyCount(int id, CancellationToken cancellationToken)
     {
+        if (dbContext.Database.IsRelational())
+        {
+            // 關聯式資料庫（PostgreSQL）使用單一原子 UPDATE，避免並發複製時漏計次數
+            var affectedRows = await dbContext.Snippets
+                .Where(s => s.Id == id)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(s => s.CopyCount, s => s.CopyCount + 1),
+                    cancellationToken);
+
+            if (affectedRows == 0)
+            {
+                return NotFound();
+            }
+
+            var updated = await dbContext.Snippets
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+
+            return updated is null ? NotFound() : Ok(SnippetResponse.FromEntity(updated));
+        }
+
+        // InMemory Provider 不支援 ExecuteUpdateAsync，單元測試環境沿用實體追蹤更新
         var existing = await dbContext.Snippets.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
         if (existing is null)
         {
@@ -136,6 +172,15 @@ public class SnippetsController(AppDbContext dbContext) : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)
     {
+        if (dbContext.Database.IsRelational())
+        {
+            var affectedRows = await dbContext.Snippets
+                .Where(s => s.Id == id)
+                .ExecuteDeleteAsync(cancellationToken);
+
+            return affectedRows == 0 ? NotFound() : NoContent();
+        }
+
         var existing = await dbContext.Snippets.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
         if (existing is null)
         {
@@ -143,15 +188,28 @@ public class SnippetsController(AppDbContext dbContext) : ControllerBase
         }
 
         dbContext.Snippets.Remove(existing);
-        await dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            var stillExists = await dbContext.Snippets.AnyAsync(s => s.Id == id, cancellationToken);
+            if (!stillExists)
+            {
+                return NotFound();
+            }
+
+            throw;
+        }
 
         return NoContent();
     }
 
     /// <summary>
-    /// 清理標籤：去除前後空白、移除空字串並去重（忽略大小寫）。
+    /// 清理標籤：過濾 null、去除前後空白、移除空字串並去重（忽略大小寫）。
     /// </summary>
-    private static List<string> NormalizeTags(IEnumerable<string>? tags)
+    private static List<string> NormalizeTags(IEnumerable<string?>? tags)
     {
         if (tags is null)
         {
@@ -159,7 +217,8 @@ public class SnippetsController(AppDbContext dbContext) : ControllerBase
         }
 
         return tags
-            .Select(tag => tag.Trim())
+            .Where(tag => tag is not null)
+            .Select(tag => tag!.Trim())
             .Where(tag => !string.IsNullOrEmpty(tag))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();

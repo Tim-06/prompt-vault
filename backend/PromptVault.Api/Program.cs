@@ -32,6 +32,21 @@ var allowedOrigins = rawCorsOrigins
     .Distinct(StringComparer.OrdinalIgnoreCase)
     .ToArray();
 
+// 啟動時驗證每個 CORS 來源皆為合法的 http/https Origin，拒絕 "*" 或帶路徑的無效值
+foreach (var origin in allowedOrigins)
+{
+    var isValidOrigin =
+        Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+        string.Equals(uri.GetLeftPart(UriPartial.Authority), origin, StringComparison.OrdinalIgnoreCase);
+
+    if (!isValidOrigin)
+    {
+        throw new InvalidOperationException(
+            $"CORS_ALLOWED_ORIGINS 包含無效的來源設定：'{origin}'。請填入不含路徑與萬用字元的完整 http/https Origin。");
+    }
+}
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy(CorsPolicyName, policy =>

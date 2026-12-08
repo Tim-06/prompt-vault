@@ -10,12 +10,13 @@ services:
       # 強制由 .env 或環境變數提供密碼，避免硬編碼預設值
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # 僅綁定本機回環介面，避免區網其他裝置直接存取開發用資料庫
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      # 使用 $$ 讓容器內 Shell 讀取實際注入的環境變數進行就緒檢查
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      # 指定 -h 127.0.0.1 確認容器 TCP 監聽就緒，避免初始化期間 Unix socket 誤報
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 5
