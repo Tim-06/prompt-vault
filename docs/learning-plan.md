@@ -30,7 +30,7 @@ prompt-vault/
 
 - [x] **Day 1（已完成）**：建立 `prompt-vault` Repo、設定 `AGENTS.md`、`.gitignore`、`.env.example`，完成初始 Commit 並推上 GitHub `main`。
 - [x] **Day 2（已完成）**：切出 `feat/local-postgres-docker` 分支；複製 `.env.example` 為 `.env`；撰寫 `docker-compose.yml` 啟動 `postgres:16-alpine`（含 Named Volume 與 `pg_isready` healthcheck），以 `docker compose config` 與本地連線確認 DB 正常。
-- [ ] **Day 3（60 分）**：建立 `backend/PromptVault.Api`（.NET 8 Web API），接上 EF Core + Npgsql，建立 `Snippets` 單表模型（`Id`, `Title`, `Content`, `Category`, `Tags`, `CopyCount`, `CreatedAt`, `UpdatedAt`）、初始 Migration 與基本 `/api/v1/snippets` CRUD，於 Swagger UI 手動點測。
+- [x] **Day 3（已完成）**：建立 `backend/PromptVault.Api`（.NET 8 Web API），接上 EF Core + Npgsql，建立 `Snippets` 單表模型（`Id`, `Title`, `Content`, `Category`, `Tags`, `CopyCount`, `CreatedAt`, `UpdatedAt`）、初始 Migration 與基本 `/api/v1/snippets` CRUD，於 Swagger UI 手動點測。
 - [ ] **Day 4（45 分）**：補齊後端實戰細節：DTO 分離（不直接回傳 Entity）、`/api/v1/snippets/{id}/copy` 次數累加端點、`/health` 健康檢查端點、全域錯誤處理與由環境變數注入的 CORS 設定。
 - [ ] **Day 5（60 分）**：建立 `backend/PromptVault.Tests`（xUnit），撰寫 3～5 個與真實 DB 隔離的單元測試並跑通 `dotnet test backend/`；用另一個 AI 做一次 Code Review 後發 PR 合併回 `main`。
 
