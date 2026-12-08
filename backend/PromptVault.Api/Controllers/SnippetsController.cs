@@ -1,12 +1,13 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using PromptVault.Api.Data;
+using PromptVault.Api.Dtos;
 using PromptVault.Api.Models;
 
 namespace PromptVault.Api.Controllers;
 
 /// <summary>
-/// 提供 Snippets 的基本 CRUD API（Day 4 將進一步分離為 DTO 並補齊 /copy 等進階端點）。
+/// 提供 Snippets 的 CRUD 與複製次數累加 API。
 /// </summary>
 [ApiController]
 [Route("api/v1/snippets")]
@@ -16,7 +17,8 @@ public class SnippetsController(AppDbContext dbContext) : ControllerBase
     /// 取得所有 Snippet 清單，依最近更新時間降冪排序。
     /// </summary>
     [HttpGet]
-    public async Task<ActionResult<IEnumerable<Snippet>>> GetAll(CancellationToken cancellationToken)
+    [ProducesResponseType(typeof(IEnumerable<SnippetResponse>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IEnumerable<SnippetResponse>>> GetAll(CancellationToken cancellationToken)
     {
         var snippets = await dbContext.Snippets
             .AsNoTracking()
@@ -24,14 +26,16 @@ public class SnippetsController(AppDbContext dbContext) : ControllerBase
             .ThenByDescending(s => s.Id)
             .ToListAsync(cancellationToken);
 
-        return Ok(snippets);
+        return Ok(snippets.Select(SnippetResponse.FromEntity));
     }
 
     /// <summary>
     /// 依 Id 取得單筆 Snippet。
     /// </summary>
     [HttpGet("{id:int}")]
-    public async Task<ActionResult<Snippet>> GetById(int id, CancellationToken cancellationToken)
+    [ProducesResponseType(typeof(SnippetResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<SnippetResponse>> GetById(int id, CancellationToken cancellationToken)
     {
         var snippet = await dbContext.Snippets
             .AsNoTracking()
@@ -42,24 +46,27 @@ public class SnippetsController(AppDbContext dbContext) : ControllerBase
             return NotFound();
         }
 
-        return Ok(snippet);
+        return Ok(SnippetResponse.FromEntity(snippet));
     }
 
     /// <summary>
     /// 新增一筆 Snippet。
     /// </summary>
     [HttpPost]
-    public async Task<ActionResult<Snippet>> Create([FromBody] Snippet input, CancellationToken cancellationToken)
+    [ProducesResponseType(typeof(SnippetResponse), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<SnippetResponse>> Create(
+        [FromBody] CreateSnippetRequest request,
+        CancellationToken cancellationToken)
     {
         var now = DateTimeOffset.UtcNow;
 
-        // 由後端統一控制 Id、CopyCount 與時間戳記，避免呼叫端寫入不合法初始值
         var snippet = new Snippet
         {
-            Title = input.Title.Trim(),
-            Content = input.Content,
-            Category = input.Category.Trim(),
-            Tags = NormalizeTags(input.Tags),
+            Title = request.Title.Trim(),
+            Content = request.Content,
+            Category = request.Category.Trim(),
+            Tags = NormalizeTags(request.Tags),
             CopyCount = 0,
             CreatedAt = now,
             UpdatedAt = now
@@ -68,14 +75,21 @@ public class SnippetsController(AppDbContext dbContext) : ControllerBase
         dbContext.Snippets.Add(snippet);
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        return CreatedAtAction(nameof(GetById), new { id = snippet.Id }, snippet);
+        var response = SnippetResponse.FromEntity(snippet);
+        return CreatedAtAction(nameof(GetById), new { id = snippet.Id }, response);
     }
 
     /// <summary>
     /// 更新既有的 Snippet 內容（保留原本的 CreatedAt 與 CopyCount）。
     /// </summary>
     [HttpPut("{id:int}")]
-    public async Task<ActionResult<Snippet>> Update(int id, [FromBody] Snippet input, CancellationToken cancellationToken)
+    [ProducesResponseType(typeof(SnippetResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<SnippetResponse>> Update(
+        int id,
+        [FromBody] UpdateSnippetRequest request,
+        CancellationToken cancellationToken)
     {
         var existing = await dbContext.Snippets.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
         if (existing is null)
@@ -83,21 +97,43 @@ public class SnippetsController(AppDbContext dbContext) : ControllerBase
             return NotFound();
         }
 
-        existing.Title = input.Title.Trim();
-        existing.Content = input.Content;
-        existing.Category = input.Category.Trim();
-        existing.Tags = NormalizeTags(input.Tags);
+        existing.Title = request.Title.Trim();
+        existing.Content = request.Content;
+        existing.Category = request.Category.Trim();
+        existing.Tags = NormalizeTags(request.Tags);
         existing.UpdatedAt = DateTimeOffset.UtcNow;
 
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        return Ok(existing);
+        return Ok(SnippetResponse.FromEntity(existing));
+    }
+
+    /// <summary>
+    /// 累加指定 Snippet 的複製次數（不更動 UpdatedAt，避免影響編輯排序）。
+    /// </summary>
+    [HttpPost("{id:int}/copy")]
+    [ProducesResponseType(typeof(SnippetResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<SnippetResponse>> IncrementCopyCount(int id, CancellationToken cancellationToken)
+    {
+        var existing = await dbContext.Snippets.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
+        if (existing is null)
+        {
+            return NotFound();
+        }
+
+        existing.CopyCount += 1;
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return Ok(SnippetResponse.FromEntity(existing));
     }
 
     /// <summary>
     /// 刪除指定 Id 的 Snippet。
     /// </summary>
     [HttpDelete("{id:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)
     {
         var existing = await dbContext.Snippets.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
